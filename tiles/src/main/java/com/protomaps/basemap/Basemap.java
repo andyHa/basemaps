@@ -17,6 +17,7 @@ import com.protomaps.basemap.layers.Landuse;
 import com.protomaps.basemap.layers.Places;
 import com.protomaps.basemap.layers.Pois;
 import com.protomaps.basemap.layers.Roads;
+import com.protomaps.basemap.layers.Routes;
 import com.protomaps.basemap.layers.Transit;
 import com.protomaps.basemap.layers.Water;
 import com.protomaps.basemap.postprocess.Clip;
@@ -90,6 +91,14 @@ public class Basemap extends ForwardingProfile {
       registerHandler(roads);
       registerSourceHandler("osm", roads::processOsm);
       registerSourceHandler("pm:overture", roads::processOverture);
+    }
+
+    // mapcanvas-fork: dedicated Routes layer for continuous hiking-route
+    // rendering (merged MultiLineString per relation).
+    if (layer.isEmpty() || layer.equals(Routes.LAYER_NAME)) {
+      var routes = new Routes();
+      registerHandler(routes);
+      registerSourceHandler("osm", routes::processOsm);
     }
 
     if (layer.isEmpty() || layer.equals(Transit.LAYER_NAME)) {

@@ -206,6 +206,22 @@ public class Boundaries implements ForwardingProfile.OsmRelationPreprocessor,
           boolean disputed = disputedRelation.getAsInt() == 1 || sf.hasTag("boundary", "disputed", "claim") ||
             sf.hasTag("disputed", "yes") ||
             sf.hasTag("disputed_by") || sf.hasTag("claimed_by");
+
+          // mapcanvas-fork: name/name:de von der spezifischsten Relation
+          // (= niedrigster admin_level der Way-Member ist) auswählen.
+          String boundaryName = null;
+          String boundaryNameDe = null;
+          for (var rec : recs) {
+            if (rec.relation().adminLevel == minAdminLevel.getAsInt()) {
+              if (boundaryName == null && rec.relation().name != null) {
+                boundaryName = rec.relation().name;
+              }
+              if (boundaryNameDe == null && rec.relation().nameDe != null) {
+                boundaryNameDe = rec.relation().nameDe;
+              }
+            }
+          }
+
           int sortRank = 289 - (disputed ? 1 : 0);
           features.line(this.name())
             .setId(FeatureId.create(sf))
@@ -214,6 +230,8 @@ public class Boundaries implements ForwardingProfile.OsmRelationPreprocessor,
             .setAttr("sort_rank", sortRank)
             .setSortKey(sortRank)
             .setAttr("disputed", disputed ? true : null)
+            .setAttr("name", boundaryName)
+            .setAttr("name:de", boundaryNameDe)
             .setMinPixelSize(0)
             .setMinZoom(themeMinZoom);
         }
@@ -231,7 +249,11 @@ public class Boundaries implements ForwardingProfile.OsmRelationPreprocessor,
 
       if (adminLevel == null || adminLevel > 8)
         return new ArrayList<>();
-      return List.of(new AdminRecord(relation.id(), adminLevel, disputed));
+      // mapcanvas-fork: name + name:de der Relation mitschleppen, damit das
+      // Frontend Linien-Labels entlang der Grenze platzieren kann
+      // (z.B. "Schweiz/Suisse/Svizzera" am CH-Border).
+      return List.of(new AdminRecord(relation.id(), adminLevel, disputed,
+        relation.getString("name"), relation.getString("name:de")));
     }
     return new ArrayList<>();
   }
@@ -250,5 +272,6 @@ public class Boundaries implements ForwardingProfile.OsmRelationPreprocessor,
     );
   }
 
-  private record AdminRecord(long id, int adminLevel, int disputed) implements OsmRelationInfo {}
+  private record AdminRecord(long id, int adminLevel, int disputed, String name, String nameDe)
+    implements OsmRelationInfo {}
 }

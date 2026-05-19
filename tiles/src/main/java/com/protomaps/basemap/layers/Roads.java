@@ -316,12 +316,54 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
     String network
   ) implements OsmRelationInfo {}
 
+  // mapcanvas-fork: Wanderrouten (type=route, route=hiking). Network-Klasse,
+  // Ref-Schild und osmc:symbol-Primärfarbe werden auf jeden Member-Way
+  // propagiert. Frontend kann rot-weiß-rote Markierungs-Linie zeichnen
+  // und Refs entlang der Route als Line-Label platzieren.
+  private record HikingRouteInfo(
+    @Override long id,
+    String network,
+    String ref,
+    String osmcColor
+  ) implements OsmRelationInfo {}
+
+  private static int hikingNetworkRank(String network) {
+    if (network == null) {
+      return 0;
+    }
+    return switch (network) {
+      case "iwn" -> 4;
+      case "nwn" -> 3;
+      case "rwn" -> 2;
+      case "lwn" -> 1;
+      default -> 0;
+    };
+  }
+
+  // osmc:symbol-Format ist `waycolor:background:foreground[:text[:textcolor]]`.
+  // Wir extrahieren die erste Komponente (z.B. "red" aus "red:white:red_bar").
+  private static String parseOsmcSymbolColor(String osmcSymbol) {
+    if (osmcSymbol == null) {
+      return null;
+    }
+    int colon = osmcSymbol.indexOf(':');
+    return colon < 0 ? osmcSymbol : osmcSymbol.substring(0, colon);
+  }
+
   @Override
   public List<OsmRelationInfo> preprocessOsmRelation(OsmElement.Relation relation) {
     if (relation.hasTag("type", "route") && relation.hasTag("route", "road")) {
       return List.of(new RouteRelationInfo(
         relation.id(),
         relation.getString("network")
+      ));
+    }
+    if (relation.hasTag("type", "route") && relation.hasTag("route", "hiking")) {
+      return List.of(new HikingRouteInfo(
+        relation.id(),
+        relation.getString("network"),
+        relation.getString("ref"),
+        parseOsmcSymbolColor(relation.getString("osmc:symbol"))
       ));
     }
     return new ArrayList<>();
@@ -401,6 +443,65 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
       feat.setAttr("kind_detail", kindDetail);
     } else {
       feat.setAttr("kind_detail", highway);
+    }
+
+    // mapcanvas-fork: Hiking-Route-Relations auf JEDEN highway-Way propagieren,
+    // egal ob path, minor_road oder major_road. Wenn eine Wanderroute kurz
+    // über ein Asphalt-Stück läuft, soll die Markierung dort weiter sichtbar
+    // sein. Bei mehreren Parent-Routes gewinnt die höchste Netzwerk-Klasse
+    // (iwn > nwn > rwn > lwn).
+    String routeNetwork = null;
+    String routeRef = null;
+    String routeOsmcColor = null;
+    int netRank = -1;
+    for (var hikingInfo : sf.relationInfo(HikingRouteInfo.class)) {
+      HikingRouteInfo info = hikingInfo.relation();
+      int rank = hikingNetworkRank(info.network);
+      if (rank > netRank) {
+        netRank = rank;
+        routeNetwork = info.network;
+        routeRef = info.ref;
+        routeOsmcColor = info.osmcColor;
+      }
+    }
+    if (routeNetwork != null) {
+      feat.setAttr("route_network", routeNetwork);
+      feat.setAttr("route_ref", routeRef);
+      feat.setAttr("route_osmc_color", routeOsmcColor);
+
+      // mapcanvas-fork: minZoom-Boost für Member-Ways einer Route, damit beim
+      // Rauszoomen nicht einzelne Abschnitte wegfallen sondern die ganze
+      // Route entweder drin oder draußen ist. International/national wichtige
+      // Routen kommen früher rein (mehr Tile-Bytes wert), regional/lokal
+      // bleiben bei Default-Zoom.
+      int routeMinZoom = switch (routeNetwork) {
+        case "iwn" -> 6;
+        case "nwn" -> 7;
+        case "rwn" -> 9;
+        default -> minZoom;
+      };
+      if (routeMinZoom < minZoom) {
+        minZoom = routeMinZoom;
+        feat.setMinZoom(minZoom);
+      }
+    }
+
+    // mapcanvas-fork: Wanderkarten-Detail-Tags nur auf path-Features.
+    // sac_scale → T1-T6-Schwierigkeit (Linienfarbe im Frontend).
+    // trail_visibility → Dash-Dichte (excellent/good = dicht, no = spärlich).
+    // surface → Asphalt-vs-Schotter-Differenzierung.
+    // width → Breitweg-Heuristik (Fallback für Pfade ohne sac_scale).
+    // informal → Trampelpfad-Hint, im Frontend dünner/heller rendern.
+    // Coverage in Alpen ~60-80% (sac_scale), ~20-40% (trail_visibility);
+    // außerhalb sporadisch — Frontend muss null-defensiv sein.
+    if (kind.equals("path")) {
+      feat.setAttr("sac_scale", sf.getString("sac_scale"));
+      feat.setAttr("trail_visibility", sf.getString("trail_visibility"));
+      feat.setAttr("surface", sf.getString("surface"));
+      feat.setAttr("width", sf.getString("width"));
+      if (sf.hasTag("informal", "yes")) {
+        feat.setAttr("informal", true);
+      }
     }
 
     // Core OSM tags for different kinds of places
@@ -824,12 +925,26 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
       item.tags().remove("pm:highway");
     }
 
-    items = FeatureMerge.mergeLineStrings(items,
-      0.5, // after merging, remove lines that are still less than 0.5px long
-      0.1, // simplify output linestrings using a 0.1px tolerance
-      4 // remove any detail more than 4px outside the tile boundary
-    );
+    // mapcanvas-fork: route-tagged Features separat mergen mit min-length=0,
+    // damit markierte Wanderrouten bei niedrigem Zoom als durchgängiges
+    // Farbband sichtbar bleiben statt abschnittsweise wegzufallen.
+    // Restliche Roads mit Standard-Filter (0.5px Minimum) — kurze unbedeutende
+    // Stiche fliegen weiter raus, hält Tile-Größe in Schach.
+    List<VectorTile.Feature> routeItems = new ArrayList<>();
+    List<VectorTile.Feature> otherItems = new ArrayList<>();
+    for (var item : items) {
+      if (item.tags().get("route_network") != null) {
+        routeItems.add(item);
+      } else {
+        otherItems.add(item);
+      }
+    }
+    otherItems = FeatureMerge.mergeLineStrings(otherItems, 0.5, 0.1, 4);
+    routeItems = FeatureMerge.mergeLineStrings(routeItems, 0.0, 0.1, 4);
 
-    return items;
+    List<VectorTile.Feature> combined = new ArrayList<>(otherItems.size() + routeItems.size());
+    combined.addAll(otherItems);
+    combined.addAll(routeItems);
+    return combined;
   }
 }

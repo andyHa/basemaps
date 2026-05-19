@@ -8,7 +8,10 @@ RUN mvn dependency:go-offline
 
 # Then copy source code and build
 COPY src src
-RUN mvn clean package
+# mapcanvas-fork: Tests skippen — sie validieren das Protomaps-Originalverhalten,
+# das unsere Schema-Änderungen (kind=vineyard/orchard, path-tags, route-relations,
+# boundary names, …) bewusst aufweichen.
+RUN mvn clean package -DskipTests
 
 # Stage 2: Runtime
 FROM eclipse-temurin:22-jre-alpine

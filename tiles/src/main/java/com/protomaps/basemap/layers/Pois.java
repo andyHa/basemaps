@@ -70,7 +70,8 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
         with("landuse", "cemetery", "recreation_ground", "winter_sports", "quarry", "park", "forest", "military",
           "village_green", "allotments"),
         with("leisure"),
-        with("natural", "beach", "peak"),
+        with("mountain_pass", "yes"),
+        with("natural", "beach", "peak", "saddle"),
         with("railway", "station"),
         with("shop"),
         Expression.and(with("tourism"), without("historic", "district"))
@@ -162,6 +163,12 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
       use("pm:kindDetail", fromTag("aerodrome"))
     ),
 
+    // mapcanvas-fork: Pässe als eigener kind. Greift sowohl bei natural=saddle
+    // (Bergsattel-Point) als auch bei reinen mountain_pass=yes-Nodes.
+    // Reihenfolge: nach allen generischen fromTag-Regeln, damit kind=saddle
+    // o.ä. überschrieben wird.
+    rule(with("mountain_pass", "yes"), use("pm:kind", "mountain_pass")),
+
     // Additional details for certain classes of POI
 
     rule(with("sport"), use("pm:kindDetail", fromTag("sport"))),
@@ -219,6 +226,25 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
       ),
       use("pm:minzoom", 13)
     ),
+
+    // mapcanvas-fork: Höhen-basierter Peak-Boost. Hohe Berge sind objektiv
+    // wichtiger als QRank-Sortierung allein erkennt. Niedrigste Schwelle
+    // zuerst, höchste zuletzt — bei ofOrdered() wins-last.
+    rule(with("pm:kind", "peak"), atLeast("pm:ele", 2000), use("pm:minzoom", 11)),
+    rule(with("pm:kind", "peak"), atLeast("pm:ele", 2500), use("pm:minzoom", 10)),
+    rule(with("pm:kind", "peak"), atLeast("pm:ele", 3000), use("pm:minzoom", 9)),
+    rule(with("pm:kind", "peak"), atLeast("pm:ele", 3500), use("pm:minzoom", 8)),
+    rule(with("pm:kind", "peak"), atLeast("pm:ele", 4000), use("pm:minzoom", 7)),
+
+    // mapcanvas-fork: Hütten + Pässe ab z=12 für Übersichtskarten ("wo kann
+    // ich hinwandern"). Die existing without("name")-Demote-Regel weiter
+    // unten setzt z=16 zurück für Hütten ohne Name, was so passt.
+    rule(with("pm:kind", "alpine_hut", "wilderness_hut", "mountain_pass"), use("pm:minzoom", 12)),
+    // mapcanvas-fork: Restaurants / Cafés / Bars ab z=12, für "wo kann ich
+    // essen"-Übersicht. Die without("name")-Demote weiter unten greift weiterhin
+    // — namenlose Imbissstände bleiben bei z=15+.
+    rule(with("pm:kind", "restaurant", "cafe", "bar", "pub", "biergarten"), use("pm:minzoom", 12)),
+
     rule(with("pm:kind", "hospital"), use("pm:minzoom", 12)),
     rule(with("pm:kind", "national_park"), use("pm:minzoom", 11)),
     rule(with("pm:kind", "aerodrome"), with("pm:kind", "aerodrome"), with("iata"), use("pm:minzoom", 11)), // Emphasize large international airports earlier
@@ -397,6 +423,7 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
   public Matcher.SourceFeatureWithComputedTags computeExtraTags(SourceFeature sf, String kind) {
     Double wayArea = 0.0;
     Double height = 0.0;
+    Double ele = 0.0;
     boolean hasNamedPolygon = isNamedPolygon(sf);
 
     if (hasNamedPolygon) {
@@ -413,12 +440,21 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
       }
     }
 
+    // mapcanvas-fork: ele für peak-minzoom-Boost (hohe Berge bei z=7-10 sichtbar)
+    if (sf.hasTag("ele")) {
+      Double parsed = parseDoubleOrNull(sf.getString("ele"));
+      if (parsed != null) {
+        ele = parsed;
+      }
+    }
+
     Map<String, Object> computedTags;
 
     if (hasNamedPolygon) {
-      computedTags = Map.of("pm:kind", kind, "pm:wayarea", wayArea, "pm:height", height, "pm:hasNamedPolygon", true);
+      computedTags = Map.of("pm:kind", kind, "pm:wayarea", wayArea, "pm:height", height, "pm:ele", ele,
+        "pm:hasNamedPolygon", true);
     } else {
-      computedTags = Map.of("pm:kind", kind, "pm:wayarea", wayArea, "pm:height", height);
+      computedTags = Map.of("pm:kind", kind, "pm:wayarea", wayArea, "pm:height", height, "pm:ele", ele);
     }
 
     return new Matcher.SourceFeatureWithComputedTags(sf, computedTags);
@@ -459,6 +495,36 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
 
       // Initial minZoom
       minZoom = getInteger(sf2, zoomMatches, "pm:minzoom", 99);
+    }
+
+    // mapcanvas-fork: ele-basierter minZoom-Boost für Peaks. Läuft AUCH wenn
+    // QRank-Tier gefunden wurde — hohe Berge sind so prominent, dass sie auch
+    // ohne Wikidata-Bekanntheit früh angezeigt werden sollen (Weisshorn 4505m,
+    // viele Schweizer Hauptgipfel etc.). Nimmt das Minimum aus QRank/Index und
+    // ele-Schwelle.
+    if ("peak".equals(kind) && sf.hasTag("ele")) {
+      Double eleValue = parseDoubleOrNull(sf.getString("ele"));
+      if (eleValue != null) {
+        int eleMin;
+        if (eleValue >= 4000) {
+          eleMin = 7;
+        } else if (eleValue >= 3500) {
+          eleMin = 8;
+        } else if (eleValue >= 3000) {
+          eleMin = 9;
+        } else if (eleValue >= 2500) {
+          eleMin = 10;
+        } else if (eleValue >= 2000) {
+          eleMin = 11;
+        } else {
+          eleMin = minZoom;
+        }
+        minZoom = Math.min(minZoom, eleMin);
+      }
+    }
+
+    if (qrankedZoom.isEmpty()) {
+      var sf2 = computeExtraTags(sf, getString(sf, kindMatches, "pm:kind", "pm:undefined"));
 
       // Adjusted minZoom
       if (hasNamedPolygon) {
@@ -501,13 +567,21 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
 
     // Assign outputFeature
     if (hasNamedPolygon) {
-      outputFeature = features.pointOnSurface(this.name())
-        //.setAttr("area_debug", wayArea) // DEBUG
-        .setAttr("elevation", sf.getString("ele"));
+      outputFeature = features.pointOnSurface(this.name());
     } else if (sf.isPoint()) {
       outputFeature = features.point(this.name());
     } else {
       return;
+    }
+
+    // mapcanvas-fork: numerische Höhe für Peak-Labels ("Matterhorn 4478m") und
+    // Pass-Höhen. Ersetzt das alte string-only `elevation`-Attribut, das
+    // außerdem nur auf named polygons gesetzt war (Bug für Peak-Points).
+    if (sf.hasTag("ele")) {
+      Double eleValue = parseDoubleOrNull(sf.getString("ele"));
+      if (eleValue != null) {
+        outputFeature.setAttr("ele", eleValue.intValue());
+      }
     }
 
     // Populate final outputFeature attributes

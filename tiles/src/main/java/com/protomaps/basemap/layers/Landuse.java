@@ -15,6 +15,7 @@ import com.onthegomap.planetiler.expression.MultiExpression;
 import com.onthegomap.planetiler.geo.GeometryException;
 import com.onthegomap.planetiler.reader.SourceFeature;
 import com.protomaps.basemap.feature.FeatureId;
+import com.protomaps.basemap.names.OsmNames;
 import com.protomaps.basemap.postprocess.Area;
 import java.util.List;
 import java.util.Map;
@@ -111,6 +112,10 @@ public class Landuse implements ForwardingProfile.LayerPostProcessor {
           dog_park
           playground
           pitch
+          stadium
+          sports_centre
+          track
+          swimming_pool
           nature_reserve
         """),
       use("kind", fromTag("leisure"))
@@ -130,6 +135,7 @@ public class Landuse implements ForwardingProfile.LayerPostProcessor {
           sand
           wetland
           bare_rock
+          scree
         """),
       use("kind", fromTag("natural"))
     ),
@@ -164,8 +170,23 @@ public class Landuse implements ForwardingProfile.LayerPostProcessor {
       use("kind", "industrial")
     ),
     rule(
-      with("landuse", "farmyard", "orchard"),
+      with("landuse", "farmyard"),
       use("kind", "farmland")
+    ),
+    // mapcanvas-fork: orchard / vineyard / plant_nursery als EIGENE kinds
+    // emittieren statt auf farmland zu remappen. So können Frontends sie
+    // unterschiedlich rendern (Wein-Reihen-Pattern, Obst-Punkte-Pattern, …).
+    rule(
+      with("landuse", "orchard"),
+      use("kind", "orchard")
+    ),
+    rule(
+      with("landuse", "vineyard"),
+      use("kind", "vineyard")
+    ),
+    rule(
+      with("landuse", "plant_nursery"),
+      use("kind", "plant_nursery")
     ),
     rule(
       with("man_made", "bridge"),
@@ -243,7 +264,7 @@ public class Landuse implements ForwardingProfile.LayerPostProcessor {
 
       String kind = getString(sf, matches, "kind", "other");
 
-      features.polygon(this.name())
+      var feature = features.polygon(this.name())
         .setId(FeatureId.create(sf))
         // Core Tilezen schema properties
         .setAttr("kind", kind)
@@ -253,6 +274,11 @@ public class Landuse implements ForwardingProfile.LayerPostProcessor {
         .setZoomRange(2, 15)
         .setMinPixelSize(2.0);
 
+      // mapcanvas-fork: Namen auf Landuse-Polygone (Wald, NSG, Park, Sportplatz, …)
+      // damit das Frontend `text-field: ["get", "name"]` für Polygon-Labels nutzen
+      // kann. minZoom=0 = Name auf jeder Zoom-Stufe verfügbar; das Frontend
+      // entscheidet wo gelabelt wird.
+      OsmNames.setOsmNames(feature, sf, 0);
     }
   }
 
