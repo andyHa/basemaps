@@ -249,9 +249,9 @@ public class Boundaries implements ForwardingProfile.OsmRelationPreprocessor,
 
       if (adminLevel == null || adminLevel > 8)
         return new ArrayList<>();
-      // mapcanvas-fork: name + name:de der Relation mitschleppen, damit das
-      // Frontend Linien-Labels entlang der Grenze platzieren kann
-      // (z.B. "Schweiz/Suisse/Svizzera" am CH-Border).
+      // mapcanvas-fork: name + name:de der Relation mitschleppen (Custom-Tile
+      // exposes diese auf den Border-Linien — Frontend nutzt das aktuell nicht
+      // für Linien-Labels, aber die Daten sind drin für eventuelles Tooltipping).
       return List.of(new AdminRecord(relation.id(), adminLevel, disputed,
         relation.getString("name"), relation.getString("name:de")));
     }
