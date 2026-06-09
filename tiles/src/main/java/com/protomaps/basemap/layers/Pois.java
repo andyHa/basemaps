@@ -71,7 +71,11 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
           "village_green", "allotments"),
         with("leisure"),
         with("mountain_pass", "yes"),
-        with("natural", "beach", "peak", "saddle"),
+        // mapcanvas-fork: natural=waterfall/spring/cave_entrance + waterway=waterfall
+        // sollen als POIs durchkommen — upstream filtert nur beach/peak/saddle, dadurch
+        // werden Wasserfälle ohne tourism-Tag verworfen.
+        with("natural", "beach", "peak", "saddle", "waterfall", "spring", "cave_entrance"),
+        with("waterway", "waterfall"),
         with("railway", "station"),
         with("shop"),
         Expression.and(with("tourism"), without("historic", "district"))
@@ -169,11 +173,39 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
     // o.ä. überschrieben wird.
     rule(with("mountain_pass", "yes"), use("pm:kind", "mountain_pass")),
 
+    // mapcanvas-fork: man_made-Tags die wir als atlas-typische POIs brauchen
+    // (Bergwerk, Türme, Mühlen). Standard-OSM-Carto rendert man_made oft via
+    // separates handling — wir routen es einfach durch das Pois-Layer.
+    rule(
+      with("man_made", "mineshaft", "tower", "lighthouse", "windmill", "watermill", "water_tower"),
+      use("pm:kind", fromTag("man_made"))
+    ),
+    // Tower-Subtyp (observation, communication, etc.) als kindDetail — damit
+    // das Frontend zwischen Aussichtsturm und Funkmast unterscheiden kann.
+    rule(with("man_made", "tower"), with("tower:type"), use("pm:kindDetail", fromTag("tower:type"))),
+
+    // mapcanvas-fork: Gipfelkreuz als kindDetail eines Peaks. Wenn der Peak
+    // ein summit:cross=yes-Tag hat, kriegt das Feature kindDetail=summit_cross
+    // — Frontend rendert dann statt des normalen Dreiecks ein Kreuz-Symbol.
+    rule(with("natural", "peak"), with("summit:cross", "yes"), use("pm:kindDetail", "summit_cross")),
+
+    // mapcanvas-fork: Burgruinen als kindDetail. OSM hat zwei gängige
+    // Tagging-Konventionen: castle_type=ruins ODER ruins=yes.
+    rule(with("historic", "castle"), with("castle_type", "ruins"), use("pm:kindDetail", "ruin")),
+    rule(with("historic", "castle"), with("ruins", "yes"), use("pm:kindDetail", "ruin")),
+
     // Additional details for certain classes of POI
 
     rule(with("sport"), use("pm:kindDetail", fromTag("sport"))),
     rule(with("religion"), use("pm:kindDetail", fromTag("religion"))),
-    rule(with("cuisine"), use("pm:kindDetail", fromTag("cuisine")))
+    rule(with("cuisine"), use("pm:kindDetail", fromTag("cuisine"))),
+
+    // mapcanvas-fork: waterway=waterfall MUSS die LETZTE pm:kind-setzende Regel
+    // sein — sonst überschreibt die "Remaining things"-Rule für
+    // tourism=attraction (Partschinser Wasserfall hat beide Tags) wieder zurück
+    // auf kind=attraction, und attraction kriegt keinen pm:minzoom-Boost →
+    // default 15 → bei z=14 unsichtbar.
+    rule(with("waterway", "waterfall"), use("pm:kind", "waterfall"))
 
   )).index();
 
@@ -244,6 +276,20 @@ public class Pois implements ForwardingProfile.LayerPostProcessor {
     // essen"-Übersicht. Die without("name")-Demote weiter unten greift weiterhin
     // — namenlose Imbissstände bleiben bei z=15+.
     rule(with("pm:kind", "restaurant", "cafe", "bar", "pub", "biergarten"), use("pm:minzoom", 12)),
+
+    // mapcanvas-fork Phase 2: Atlas-typische Karten-Marker früher sichtbar
+    // machen (statt erst bei z=15+ über das qrank-Default). Greift bei
+    // Outdoor-Standardzoom (z=12-14). Reihenfolge nach den
+    // without("name")-Demotes weiter unten bedeutet: meine Boosts überschreiben
+    // den Demote für die genannten Kinds — daher selber name-Filter bei
+    // wayside_cross und viewpoint.
+    rule(with("pm:kind", "waterfall", "spring", "cave_entrance", "place_of_worship"),
+      use("pm:minzoom", 13)),
+    rule(with("pm:kind", "viewpoint"), with("name"), use("pm:minzoom", 13)),
+    rule(with("pm:kind", "castle"), use("pm:minzoom", 12)),
+    rule(with("pm:kind", "mineshaft"), use("pm:minzoom", 13)),
+    rule(with("pm:kind", "tower"), use("pm:minzoom", 13)),
+    rule(with("pm:kind", "wayside_cross"), with("name"), use("pm:minzoom", 13)),
 
     rule(with("pm:kind", "hospital"), use("pm:minzoom", 12)),
     rule(with("pm:kind", "national_park"), use("pm:minzoom", 11)),
