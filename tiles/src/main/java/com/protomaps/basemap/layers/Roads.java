@@ -128,11 +128,41 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
         """),
       use("minZoom", 13)
     ),
+    // mapcanvas-fork: Upstream emittiert nur aerialway=cable_car. Für
+    // Wander-/Skikarten brauchen wir ALLE Lift-Typen (Gondeln, Sessel-,
+    // Schlepp-, Tellerlifte). kindDetail trägt den konkreten Typ, falls das
+    // Frontend später differenziert rendern will.
     rule(
-      with("aerialway", "cable_car"),
+      with("aerialway", "cable_car", "gondola", "mixed_lift", "chair_lift",
+        "drag_lift", "t-bar", "j-bar", "platter", "rope_tow", "magic_carpet",
+        "zip_line", "goods"),
       use("kind", "aerialway"),
-      use("kindDetail", "cable_car"),
+      use("kindDetail", fromTag("aerialway")),
       use("minZoom", 11)
+    ),
+    // mapcanvas-fork: Berg-Standseilbahnen (railway=funicular) konzeptionell
+    // wie Lifte behandeln — gleiche Funktion (Berg-Auffahrt), gehören auf
+    // Outdoor-/Skikarten zur "Lifte"-Gruppe, nicht zu "Eisenbahn".
+    // Diese Regel kommt NACH dem generischen `with("railway")` weiter oben,
+    // gewinnt also bei der Key-Merge-Logik des Matchers (kind=rail wird
+    // überschrieben auf kind=aerialway, minZoom 14 → 11).
+    rule(
+      with("railway", "funicular"),
+      use("kind", "aerialway"),
+      use("kindDetail", "funicular"),
+      use("minZoom", 11)
+    ),
+    // mapcanvas-fork: Skipisten (downhill/nordic/skitour/Rodel/Winterwander).
+    // Upstream rendert die gar nicht. kindDetail = piste:type, die
+    // Schwierigkeit (novice/easy/intermediate/advanced/expert) kommt separat
+    // als piste_difficulty Attribut im processOsmNonHighways-Emit dazu, fürs
+    // Farb-Coding grün/blau/rot/schwarz. minZoom 12 — Pisten sind Detail-Zoom.
+    rule(
+      with("piste:type", "downhill", "nordic", "skitour", "sled", "hike",
+        "sleigh", "ice_skate", "connection"),
+      use("kind", "piste"),
+      use("kindDetail", fromTag("piste:type")),
+      use("minZoom", 12)
     ),
     rule(
       with("man_made", "pier"),
@@ -563,6 +593,12 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
       .setMinPixelSize(0)
       .setPixelTolerance(0)
       .setZoomRange(minZoom, 15);
+
+    // mapcanvas-fork: Piste-Schwierigkeit (novice/easy/intermediate/advanced/
+    // expert/freeride) fürs Farb-Coding im Frontend — nur auf echten Pisten.
+    if (kind.equals("piste")) {
+      feature.setAttr("piste_difficulty", sf.getString("piste:difficulty"));
+    }
 
     if (!kindDetail.isEmpty()) {
       feature.setAttr("kind_detail", kindDetail);
