@@ -450,7 +450,17 @@ public class Roads implements ForwardingProfile.LayerPostProcessor, ForwardingPr
     minZoomShieldText = getInteger(sf2, zoomMatches, "pm:minzoomShield", 99);
     minZoomNames = getInteger(sf2, zoomMatches, "pm:minzoomName", 99);
 
-    minZoom = sf.hasTag("access", "private", "no") ? Math.max(minZoom, 15) : minZoom;
+    // mapcanvas-fork: upstream demoted alle access=private/no Wege auf min_zoom 15.
+    // Im Alpenraum sind viele Wanderwege so getaggt (Privatgrundstück / kein Kfz),
+    // haben aber foot=yes oder sac_scale gesetzt — für Wanderkarten sind das die
+    // wichtigsten Wege. Ein Demote killt sie aus dem Tile, der Pfad erscheint
+    // erst beim weiten Reinzoomen. Schutz: bei foot=yes/designated/permissive
+    // ODER vorhandenem sac_scale-Tag bleibt der ursprüngliche minZoom erhalten.
+    boolean isHikingTrail = sf.hasTag("foot", "yes", "designated", "permissive")
+                         || sf.hasTag("sac_scale");
+    minZoom = (sf.hasTag("access", "private", "no") && !isHikingTrail)
+        ? Math.max(minZoom, 15)
+        : minZoom;
 
     var feat = features.line("roads")
       .setId(FeatureId.create(sf))
